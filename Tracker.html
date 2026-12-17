@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard — Wszystkie wejścia</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; max-width: 1040px; margin: 30px auto; padding: 0 16px; background: #f8fafc; color: #0f172a; }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    button { padding: 8px 14px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; background: #2563eb; color: #fff; }
+    button.danger { background: #dc2626; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin: 20px 0; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; }
+    .card small { color: #64748b; display: block; margin-bottom: 4px; }
+    .card strong { font-size: 22px; }
+    table { width: 100%; border-collapse: collapse; background: #fff; margin-top: 12px; font-size: 14px; }
+    th, td { border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; }
+    th { background: #e2e8f0; }
+    code { background: rgba(255,255,255,0.8); padding: 2px 6px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <div class="top">
+    <h1>Dashboard (wszystkie wejścia)</h1>
+    <div>
+      <button onclick="przelaczWidok()" id="btn-widok">Widok: Sesje</button>
+      <button class="danger" onclick="wyczysc()">Wyczyść</button>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="card"><small>Wszystkie wejścia</small><strong id="s-wejscia">0</strong></div>
+    <div class="card"><small>Sesje</small><strong id="s-sesje">0</strong></div>
+    <div class="card"><small>Kliknięcia</small><strong id="s-klik">0</strong></div>
+    <div class="card"><small>Śr. czas</small><strong id="s-czas">0.0 s</strong></div>
+    <div class="card"><small>Śr. scroll</small><strong id="s-scroll">0%</strong></div>
+  </div>
+
+  <div id="widok"></div>
+
+  <script>
+    const STORAGE_KEY = 'netlify_html_tracker_v2';
+    let trybSesji = false;
+
+    function tloSesji(id) {
+      let h = 0;
+      for (let i = 0; i < id.length; i++) h = id.charCodeAt(i) + ((h << 5) - h);
+      return `hsla(${Math.abs(h) % 360}, 70%, 92%, 0.55)`;
+    }
+
+    function pobierz() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'); } catch { return []; }
+    }
+
+    function przelaczWidok() {
+      trybSesji = !trybSesji;
+      document.getElementById('btn-widok').textContent = trybSesji ? 'Widok: Tabela' : 'Widok: Sesje';
+      render();
+    }
+
+    function grupuj(logi) {
+      const map = new Map();
+      for (const item of [...logi].reverse()) {
+        const k = item.sesja || 'brak';
+        if (!map.has(k)) {
+          map.set(k, { sesja: k, strona: item.strona, ekran: item.ekran, start: item.czas, czasMs: 0, czasSek: 0, maxScrollPct: 0, zdarzenia: [] });
+        }
+        const g = map.get(k);
+        if (item.typ === 'PODSUMOWANIE') {
+          g.czasMs = Math.max(g.czasMs, Number(item.czasMs) || 0);
+          g.czasSek = Number(item.czasSek) || 0;
+          g.maxScrollPct = Math.max(g.maxScrollPct, Number(item.maxScrollPct) || 0);
+        } else {
+          g.zdarzenia.push(`${item.czas} — <strong>${item.typ}</strong>: ${item.szczegoly}`);
+        }
+      }
+      return [...map.values()].reverse();
+    }
+
+    function render() {
+      const logi = pobierz();
+      const sesje = grupuj(logi);
+      const wejscia = logi.filter(x => x.typ === 'WEJŚCIE').length;
+      const klikniecia = logi.filter(x => x.typ === 'KLIKNIĘCIE').length;
+      const srCzas = sesje.length ? (sesje.reduce((a, b) => a + b.czasSek, 0) / sesje.length).toFixed(1) : '0.0';
+      const srScroll = sesje.length ? Math.round(sesje.reduce((a, b) => a + b.maxScrollPct, 0) / sesje.length) : 0;
+
+      document.getElementById('s-wejscia').textContent = wejscia;
+      document.getElementById('s-sesje').textContent = sesje.length;
+      document.getElementById('s-klik').textContent = klikniecia;
+      document.getElementById('s-czas').textContent = `${srCzas} s`;
+      document.getElementById('s-scroll').textContent = `${srScroll}%`;
+
+      const box = document.getElementById('widok');
+      if (!logi.length) {
+        box.innerHTML = '<p>Brak zarejestrowanych wejść.</p>';
+        return;
+      }
+
+      if (trybSesji) {
+        box.innerHTML = sesje.map(s => `
+          <div style="background:${tloSesji(s.sesja)};border:1px solid #cbd5e1;border-radius:10px;padding:14px;margin-bottom:12px;">
+            <div><strong>Sesja:</strong> <code>${s.sesja}</code> · <strong>Strona:</strong> ${s.strona} · <strong>Czas:</strong> ${s.czasSek} s · <strong>Max scroll:</strong> ${s.maxScrollPct}%</div>
+            <ul style="margin:8px 0 0 18px;">${s.zdarzenia.map(z => `<li>${z}</li>`).join('') || '<li>Brak zdarzeń</li>'}</ul>
+          </div>
+        `).join('');
+      } else {
+        box.innerHTML = `<table><thead><tr><th>Godzina</th><th>Sesja</th><th>Strona</th><th>Typ</th><th>Szczegóły</th><th>Ekran</th></tr></thead><tbody>${
+          logi.map(x => `<tr style="background:${tloSesji(x.sesja)}"><td>${x.czas}</td><td><code>${x.sesja}</code></td><td>${x.strona}</td><td><strong>${x.typ}</strong></td><td>${x.szczegoly}</td><td>${x.ekran}</td></tr>`).join('')
+        }</tbody></table>`;
+      }
+    }
+
+    function wyczysc() {
+      localStorage.removeItem(STORAGE_KEY);
+      render();
+    }
+
+    render();
+    setInterval(render, 1000);
+  </script>
+</body>
+</html>
